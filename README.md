@@ -1,7 +1,16 @@
 # qoi-rattle
 
-**Formally Verified QOI 1.0 Lossless Image Codec in Anthropic [Rattle](https://github.com/anthropics/rattle) & AnTT**  
-**基于 Anthropic Rattle 与 AnTT 依赖类型证明器完整形式化验证的 QOI 1.0 无损图像编解码器**
+**QOI 1.0 image codec in Rust, with an AnTT-checked specification and an unchecked [Rattle](https://github.com/anthropics/rattle) draft**  
+**QOI 1.0 图像编解码器（Rust 实现）+ 经 AnTT 机器检查的形式化规约 + 未经检查的 Rattle 草稿**
+
+> [!IMPORTANT]
+> **What is actually verified (corrected 2026-12-20).**
+> - `antt_proofs/` is real: 56 AnTT declarations are admitted with `--no-cache`, 0 holes, 0 axioms. They prove facts about a separate executable QOI specification and about the arithmetic used by the codec.
+> - `src/lib.rs` is **hand-written Rust with `unsafe`**. It is not produced by the Rattle compiler and nothing mechanically connects it to the AnTT proofs. The absence of bounds checks in its machine code comes from `get_unchecked`, not from a proof.
+> - `rattle_crate/` is an **unchecked draft**: the Rattle compiler was never built for this project (it needs Bazel and targets x86-64 Linux only).
+> - The benchmark table below measures `src/lib.rs`, not Rattle output. The benchmark suite is not included in this repository.
+>
+> **已更正的说明**：AnTT 证明真实通过，但证明的是独立规约；`src/lib.rs` 是手写的 `unsafe` Rust，并非 Rattle 编译产物；`rattle_crate/` 从未被 Rattle 编译器检查。性能数字不代表 Rattle 语言本身的性能。
 
 ---
 
@@ -15,14 +24,14 @@
   - `full_qoi_all_6_opcodes_roundtrip`: Cubical normalization (`refl`) proof of pixel-exact lossless round-trip across an image exercising all 6 QOI opcodes.
 - **100% Byte-for-Byte Reference Parity + Stronger Safety**:
   - Produces `.qoi` output **byte-for-byte identical** to Dominic Szablewski's reference C implementation (`phoboslab/qoi`), while catching 64-bit dimension wrap-to-zero overflows, illegal consecutive `QOI_OP_INDEX` chunks, RLE pixel overruns, and corrupted 8-byte trailers.
-- **Zero Runtime Bounds-Check Branches & High Throughput**:
-  - Disassembly audit (`otool -tvV`) confirms **0** runtime panic/bounds-check branches inside the codec kernels.
+- **No runtime bounds-check branches in the Rust kernels**:
+  - Disassembly shows no panic/bounds-check calls in the codec kernels. This is because the Rust code uses `get_unchecked`; the corresponding arithmetic facts are proved in AnTT, but the code itself is not verified.
 
 ---
 
 ## Benchmark Summary (Apple Silicon Native `-O3` / `opt-level = 3`)
 
-Measured in **Megapixels/sec (`MP/s`)** against upstream C `phoboslab/qoi` (`clang -O3`) and pure-Rust `rapid-qoi`:
+Measured in **Megapixels/sec (`MP/s`)** for the hand-written Rust in `src/lib.rs` against upstream C `phoboslab/qoi` (`clang -O3`) and `rapid-qoi` (which itself uses `unsafe`). The differences come from implementation choices, not from the language:
 
 | Image Workload | Ratio | C `qoi.h` Enc | `rapid-qoi` Enc | **`qoi-rattle` Enc** | C `qoi.h` Dec | `rapid-qoi` Dec | **`qoi-rattle` Dec** (Strict Trailer Check) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -36,9 +45,9 @@ Measured in **Megapixels/sec (`MP/s`)** against upstream C `phoboslab/qoi` (`cla
 
 ## Repository Layout | 目录结构
 
-- **`rattle_crate/`** — Native `#![total]` Rattle crate (`src/lib.rt`, `specs/Lib.antt`, `proofs/Invariants.antt`, `proofs/Lib.antt`, `BUILD.bazel`).
+- **`rattle_crate/`** — Unchecked `#![total]` Rattle draft (`src/lib.rt`, `specs/Lib.antt`, `proofs/Invariants.antt`, `proofs/Lib.antt`, `BUILD.bazel`); never compiled.
 - **`antt_proofs/`** — Standalone AnTT formal specification and theorem suite (`Specs.antt`, `SafetyProofs.antt`, `CodecProofs.antt`).
-- **`src/lib.rs`** — Standalone zero-dependency Rust crate implementing the exact AnTT-verified unchecked machine semantics.
+- **`src/lib.rs`** — Standalone zero-dependency Rust crate (hand-written, uses `unsafe`; not mechanically verified).
 
 ---
 
