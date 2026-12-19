@@ -1,0 +1,29 @@
+-- Loop Invariants & Termination Measures (`proofs/Invariants.antt`) for `qoi_rattle`
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use length, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.qoi_rattle.crate.given use decode_into-given, encode_into-given
+
+abbrev pub encode_into {𝓁} : encode_into-given {𝓁, _}
+encode_into = record {
+  enc_pixels = λ now.
+      (now.idx ≤ now.px_count)
+      × (now.run ≤ 61)
+      × (now.p + 1 ≤ 14 + now.idx * (now.ch + 1) + 1)
+      × (14 + now.px_count * (now.ch + 1) + 8 ≤ length now.out.old);
+  enc_pixels-measure = λ now. now.px_count - now.idx;
+  pad = λ now. (now.k ≤ 7) × (now.p + 8 ≤ length now.out.old);
+  pad-measure = λ now. 7 - now.k;
+}
+
+abbrev pub decode_into {𝓁} : decode_into-given {𝓁, _}
+decode_into = record {
+  dec_pixels = λ now.
+      (now.idx ≤ now.px_count)
+      × (now.p ≤ now.chunks_end)
+      × (now.chunks_end + 8 ≡ length now.bytes.now)
+      × (now.px_count * now.ch ≤ length now.out_pixels.old);
+  dec_pixels-measure = λ now. now.px_count - now.idx;
+}

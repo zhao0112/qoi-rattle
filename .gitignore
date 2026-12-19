@@ -1,0 +1,4 @@
+/target
+.DS_Store
+antt_proofs/antt-project.json
+.antt-cache/

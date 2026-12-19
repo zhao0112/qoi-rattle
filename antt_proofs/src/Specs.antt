@@ -1,0 +1,314 @@
+-- Formal Executable Specification of the Complete QOI 1.0 Image Codec in AnTT
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length, replicate, set
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- QOI 1.0 Format Constants
+abbrev pub QOI_HEADER_SIZE : ℕ
+QOI_HEADER_SIZE = 14
+
+abbrev pub QOI_PADDING_SIZE : ℕ
+QOI_PADDING_SIZE = 8
+
+abbrev pub QOI_PIXELS_MAX : ℕ
+QOI_PIXELS_MAX = 400000000
+
+abbrev pub QOI_OP_INDEX : ℕ
+QOI_OP_INDEX = 0
+
+abbrev pub QOI_OP_DIFF : ℕ
+QOI_OP_DIFF = 64
+
+abbrev pub QOI_OP_LUMA : ℕ
+QOI_OP_LUMA = 128
+
+abbrev pub QOI_OP_RUN : ℕ
+QOI_OP_RUN = 192
+
+abbrev pub QOI_OP_RGB : ℕ
+QOI_OP_RGB = 254
+
+abbrev pub QOI_OP_RGBA : ℕ
+QOI_OP_RGBA = 255
+
+-- Worst-case encoded QOI buffer bound: 14-byte header + N * (channels + 1) + 8-byte end marker
+abbrev pub qoi_max_size : ℕ → ℕ → ℕ → ℕ
+qoi_max_size width height channels =
+    QOI_HEADER_SIZE + width * height * (channels + 1) + QOI_PADDING_SIZE
+
+-- RGBA Pixel Record (each channel in 0..255)
+pub record Pixel : Type 0 where
+  pub r : ℕ
+  pub g : ℕ
+  pub b : ℕ
+  pub a : ℕ
+
+abbrev pub init_pixel : Pixel
+init_pixel = record { r = 0; g = 0; b = 0; a = 255 }
+
+abbrev pub zero_pixel : Pixel
+zero_pixel = record { r = 0; g = 0; b = 0; a = 0 }
+
+abbrev pub pixel_eq : Pixel → Pixel → Bool
+pixel_eq p q =
+    cond (eqb p.r q.r)
+      (cond (eqb p.g q.g)
+        (cond (eqb p.b q.b) (eqb p.a q.a) false)
+        false)
+      false
+
+-- QOI 64-entry running color hash: `(r * 3 + g * 5 + b * 7 + a * 11) % 64`
+abbrev pub color_hash : Pixel → ℕ
+color_hash px = (px.r * 3 + px.g * 5 + px.b * 7 + px.a * 11) % 64
+
+-- Modular `u8` (`mod 256`) wrap-around arithmetic matching `u8::wrapping_add` / `wrapping_sub`
+abbrev pub wrap_add8 : ℕ → ℕ → ℕ
+wrap_add8 a b = (a + b) % 256
+
+abbrev pub wrap_sub8 : ℕ → ℕ → ℕ
+wrap_sub8 a b = (a + 256 - b % 256) % 256
+
+-- Biased difference helpers for QOI_OP_DIFF (-2..1 -> 0..3) and QOI_OP_LUMA (-32..31 -> 0..63, -8..7 -> 0..15)
+abbrev pub diff_bias2 : ℕ → ℕ → ℕ
+diff_bias2 cur prev = wrap_add8 (wrap_sub8 cur prev) 2
+
+abbrev pub luma_vg_bias32 : ℕ → ℕ → ℕ
+luma_vg_bias32 cur_g prev_g = wrap_add8 (wrap_sub8 cur_g prev_g) 32
+
+abbrev pub luma_vrg_bias8 : ℕ → ℕ → ℕ → ℕ → ℕ
+luma_vrg_bias8 cur_c prev_c cur_g prev_g =
+    let vc = wrap_sub8 cur_c prev_c in
+    let vg = wrap_sub8 cur_g prev_g in
+    wrap_add8 (wrap_sub8 vc vg) 8
+
+-- Packing & Unpacking `QOI_OP_DIFF` (1 byte: `01_dr_dg_db`)
+abbrev pub pack_diff : ℕ → ℕ → ℕ → ℕ
+pack_diff br bg bb = QOI_OP_DIFF + br * 16 + bg * 4 + bb
+
+abbrev pub unpack_diff_rgb : Pixel → ℕ → Pixel
+unpack_diff_rgb prev b1 =
+    let br = (b1 / 16) % 4 in
+    let bg = (b1 / 4) % 4 in
+    let bb = b1 % 4 in
+    record {
+      r = wrap_sub8 (wrap_add8 prev.r br) 2;
+      g = wrap_sub8 (wrap_add8 prev.g bg) 2;
+      b = wrap_sub8 (wrap_add8 prev.b bb) 2;
+      a = prev.a;
+    }
+
+-- Packing & Unpacking `QOI_OP_LUMA` (2 bytes: `10_vg`, `vr_vg : 4 | vb_vg : 4`)
+abbrev pub pack_luma : ℕ → ℕ → ℕ → List ℕ
+pack_luma b_vg b_vrg b_vbg = [ QOI_OP_LUMA + b_vg, b_vrg * 16 + b_vbg ]
+
+abbrev pub unpack_luma_rgb : Pixel → ℕ → ℕ → Pixel
+unpack_luma_rgb prev b1 b2 =
+    let b_vg = b1 % 64 in
+    let b_vrg = (b2 / 16) % 16 in
+    let b_vbg = b2 % 16 in
+    let vg = wrap_sub8 b_vg 32 in
+    let vr = wrap_add8 vg (wrap_sub8 b_vrg 8) in
+    let vb = wrap_add8 vg (wrap_sub8 b_vbg 8) in
+    record {
+      r = wrap_add8 prev.r vr;
+      g = wrap_add8 prev.g vg;
+      b = wrap_add8 prev.b vb;
+      a = prev.a;
+    }
+
+-- QOI Header Record + Big-Endian 32-bit serialization
+pub record QoiHeader : Type 0 where
+  pub width : ℕ
+  pub height : ℕ
+  pub channels : ℕ
+  pub colorspace : ℕ
+
+abbrev pub encode_u32_be : ℕ → List ℕ
+encode_u32_be v =
+    [ (v / 16777216) % 256, (v / 65536) % 256, (v / 256) % 256, v % 256 ]
+
+abbrev pub decode_u32_be : ℕ → ℕ → ℕ → ℕ → ℕ
+decode_u32_be a b c d = a * 16777216 + b * 65536 + c * 256 + d
+
+abbrev pub qoi_magic_bytes : List ℕ
+qoi_magic_bytes = [ 113, 111, 105, 102 ]
+
+abbrev pub qoi_end_marker : List ℕ
+qoi_end_marker = [ 0, 0, 0, 0, 0, 0, 0, 1 ]
+
+abbrev pub encode_header : QoiHeader → List ℕ
+encode_header h =
+    qoi_magic_bytes
+    ++ encode_u32_be h.width
+    ++ encode_u32_be h.height
+    ++ [ h.channels, h.colorspace ]
+
+abbrev pub valid_header_fields : QoiHeader → Bool
+valid_header_fields h =
+    cond (ltb 0 h.width)
+      (cond (ltb 0 h.height)
+        (cond (leb h.width (QOI_PIXELS_MAX / h.height))
+          (cond (cond (eqb h.channels 3) true (eqb h.channels 4))
+            (leb h.colorspace 1)
+            false)
+          false)
+        false)
+      false
+
+-- Reference QOI 1.0 Chunk Stream Encoder (strictly RFC-compliant: emits QOI_OP_RUN for all runs 1..62,
+-- never emitting consecutive identical QOI_OP_INDEX chunks!)
+abbrev pub encode_pixel_diff : Pixel → Pixel → List ℕ
+encode_pixel_diff px prev =
+    cond (eqb px.a prev.a)
+      (let br = diff_bias2 px.r prev.r in
+       let bg = diff_bias2 px.g prev.g in
+       let bb = diff_bias2 px.b prev.b in
+       cond (cond (ltb br 4) (cond (ltb bg 4) (ltb bb 4) false) false)
+         [ pack_diff br bg bb ]
+         (let b_vg = luma_vg_bias32 px.g prev.g in
+          let b_vrg = luma_vrg_bias8 px.r prev.r px.g prev.g in
+          let b_vbg = luma_vrg_bias8 px.b prev.b px.g prev.g in
+          cond (cond (ltb b_vg 64) (cond (ltb b_vrg 16) (ltb b_vbg 16) false) false)
+            (pack_luma b_vg b_vrg b_vbg)
+            [ QOI_OP_RGB, px.r, px.g, px.b ]))
+      [ QOI_OP_RGBA, px.r, px.g, px.b, px.a ]
+
+abbrev pub flush_run : ℕ → List ℕ
+flush_run zero = []
+flush_run (suc r_minus_1) = [ QOI_OP_RUN + r_minus_1 ]
+
+abbrev pub encode_pixels_loop : List Pixel → Pixel → ℕ → List Pixel → List ℕ
+encode_pixels_loop [] _ run _ = flush_run run ++ qoi_end_marker
+encode_pixels_loop (px ∷ rest) prev run index =
+    cond (pixel_eq px prev)
+      (let run1 = suc run in
+       cond (eqb run1 62)
+         ([ QOI_OP_RUN + 61 ] ++ encode_pixels_loop rest px 0 index)
+         (encode_pixels_loop rest px run1 index))
+      (let pre = flush_run run in
+       let slot = color_hash px in
+       let seen = get_or index slot zero_pixel in
+       cond (pixel_eq seen px)
+         (pre ++ [ QOI_OP_INDEX + slot ] ++ encode_pixels_loop rest px 0 index)
+         (let index1 = set index slot px in
+          pre ++ encode_pixel_diff px prev ++ encode_pixels_loop rest px 0 index1))
+
+abbrev pub encode_qoi : QoiHeader → List Pixel → Option (List ℕ)
+encode_qoi hdr pixels =
+    cond (valid_header_fields hdr)
+      (cond (eqb (length pixels) (hdr.width * hdr.height))
+        (some (encode_header hdr ++ encode_pixels_loop pixels init_pixel 0 (replicate 64 zero_pixel)))
+        none)
+      none
+
+-- Reference QOI 1.0 Byte-Level Decoder with STRICT End-Marker & RLE Overrun Validation!
+abbrev pub check_end_marker : List ℕ → Bool
+check_end_marker (z0 ∷ z1 ∷ z2 ∷ z3 ∷ z4 ∷ z5 ∷ z6 ∷ one ∷ []) =
+    cond (eqb z0 0)
+      (cond (eqb z1 0)
+        (cond (eqb z2 0)
+          (cond (eqb z3 0)
+            (cond (eqb z4 0)
+              (cond (eqb z5 0) (cond (eqb z6 0) (eqb one 1) false) false)
+              false)
+            false)
+          false)
+        false)
+      false
+check_end_marker _ = false
+
+abbrev pub decode_pixels_loop : ℕ → List ℕ → Pixel → ℕ → List Pixel → Option (List Pixel)
+decode_pixels_loop zero stream _ run _ =
+    -- Strict RFC validation: no leftover RLE run overshoot AND exact 8-byte `[0,0,0,0,0,0,0,1]` trailer!
+    cond (eqb run 0)
+      (cond (check_end_marker stream) (some []) none)
+      none
+decode_pixels_loop (suc rem_px) stream prev (suc rem_run) index =
+    elim (decode_pixels_loop rem_px stream prev rem_run index) [
+      | none ↦ none
+      | some tail ↦ some (prev ∷ tail)
+    ]
+decode_pixels_loop (suc rem_px) [] _ zero _ = none
+decode_pixels_loop (suc rem_px) (b1 ∷ s1) prev zero index =
+    cond (eqb b1 QOI_OP_RGB)
+      (elim s1 [
+        | r ∷ g ∷ b ∷ s2 ↦
+            let px : Pixel = record { r = r; g = g; b = b; a = prev.a } in
+            let index1 = set index (color_hash px) px in
+            elim (decode_pixels_loop rem_px s2 px 0 index1) [
+              | none ↦ none
+              | some tail ↦ some (px ∷ tail)
+            ]
+        | _ ↦ none
+      ])
+      (cond (eqb b1 QOI_OP_RGBA)
+        (elim s1 [
+          | r ∷ g ∷ b ∷ a ∷ s2 ↦
+              let px : Pixel = record { r = r; g = g; b = b; a = a } in
+              let index1 = set index (color_hash px) px in
+              elim (decode_pixels_loop rem_px s2 px 0 index1) [
+                | none ↦ none
+                | some tail ↦ some (px ∷ tail)
+              ]
+          | _ ↦ none
+        ])
+        (let tag = b1 / 64 in
+         cond (eqb tag 0)
+           (let px = get_or index (b1 % 64) zero_pixel in
+            elim (decode_pixels_loop rem_px s1 px 0 index) [
+              | none ↦ none
+              | some tail ↦ some (px ∷ tail)
+            ])
+           (cond (eqb tag 1)
+             (let px = unpack_diff_rgb prev b1 in
+              let index1 = set index (color_hash px) px in
+              elim (decode_pixels_loop rem_px s1 px 0 index1) [
+                | none ↦ none
+                | some tail ↦ some (px ∷ tail)
+              ])
+             (cond (eqb tag 2)
+               (elim s1 [
+                 | b2 ∷ s2 ↦
+                     let px = unpack_luma_rgb prev b1 b2 in
+                     let index1 = set index (color_hash px) px in
+                     elim (decode_pixels_loop rem_px s2 px 0 index1) [
+                       | none ↦ none
+                       | some tail ↦ some (px ∷ tail)
+                     ]
+                 | _ ↦ none
+               ])
+               -- tag == 3 (`QOI_OP_RUN`, since 254 and 255 were handled above, `b1 % 64 <= 61`)
+               (let extra_run = b1 % 64 in
+                let index1 = set index (color_hash prev) prev in
+                -- Note: previous pixel is already in `index` (or is `init_pixel`, where QOI reference `qoi.h:577`
+                -- writes `index[hash(px)] = px` on RUN as well!)
+                elim (decode_pixels_loop rem_px s1 prev extra_run index1) [
+                  | none ↦ none
+                  | some tail ↦ some (prev ∷ tail)
+                ])))))
+
+abbrev pub decode_qoi : List ℕ → Option (QoiHeader × List Pixel)
+decode_qoi (m0 ∷ m1 ∷ m2 ∷ m3 ∷ w0 ∷ w1 ∷ w2 ∷ w3 ∷ h0 ∷ h1 ∷ h2 ∷ h3 ∷ ch ∷ cs ∷ body) =
+    let magic_ok =
+        cond (eqb m0 113)
+          (cond (eqb m1 111) (cond (eqb m2 105) (eqb m3 102) false) false)
+          false in
+    cond magic_ok
+      (let hdr : QoiHeader = record {
+         width = decode_u32_be w0 w1 w2 w3;
+         height = decode_u32_be h0 h1 h2 h3;
+         channels = ch;
+         colorspace = cs;
+       } in
+       cond (valid_header_fields hdr)
+         (elim (decode_pixels_loop (hdr.width * hdr.height) body init_pixel 0 (replicate 64 zero_pixel)) [
+           | none ↦ none
+           | some pxs ↦ some (hdr, pxs)
+         ])
+         none)
+      none
+decode_qoi _ = none

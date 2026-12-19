@@ -1,0 +1,11 @@
+qoi-rattle
+Copyright 2026 zhao (zhao0112)
+
+Licensed under either of Apache License, Version 2.0 (LICENSE-APACHE) or
+MIT License (LICENSE-MIT) at your option.
+
+Acknowledgments & Format Attribution:
+- The QOI ("Quite OK Image") 1.0 format specification was designed by
+  Dominic Szablewski (https://qoiformat.org / https://github.com/phoboslab/qoi, MIT License).
+- Formal verification contracts and proofs target Anthropic's Rattle language
+  and AnTT dependent type theory proof assistant (https://github.com/anthropics/rattle, Apache-2.0).

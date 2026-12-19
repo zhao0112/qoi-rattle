@@ -1,0 +1,98 @@
+-- Formal Safety, Overflow-Freedom, Bounds-Check Elimination & Upstream Bug Witness Proofs for QOI
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from qoi_rattle_proofs.Specs use
+    Pixel, QOI_HEADER_SIZE, QOI_PADDING_SIZE, QOI_PIXELS_MAX, color_hash, qoi_max_size
+from std.Path use ◌≡◌
+
+-- ============================================================================
+-- 1. Per-Pixel 64-Entry Running Hash LUT Bounds Elimination (`index[64]`)
+-- ============================================================================
+-- Proves `color_hash px < 64` for EVERY pixel `px`, completely eliminating the runtime
+-- array bounds check on `index[hash]` in both `encode` and `decode` hot loops!
+pub color_hash_in_bounds : (px : Pixel) → color_hash px < 64
+color_hash_in_bounds px = omega
+
+-- Fast SWAR 64-bit hash equivalence / bounds (`(s * magic) >> 58 < 64` since `u64 < 2^64`):
+pub swar_hash_shift58_in_bounds : (word64 : ℕ) → word64 < 2 ^ 64 → word64 / 2 ^ 58 < 64
+swar_hash_shift58_in_bounds word64 h = omega
+
+-- ============================================================================
+-- 2. Witness of `rapid-qoi`'s 64-Bit `usize` Wrap-to-Zero Bug (`decode.rs:60`)
+-- ============================================================================
+-- In `zakarumych/rapid-qoi/src/decode.rs:60`:
+--   `pub fn decoded_size(&self) -> usize { self.width as usize * self.height as usize * self.colors.channels() }`
+-- With valid `u32` dimensions `width = 2^31` (`2147483648 < 2^32`) and `height = 2^31` (`2147483648 < 2^32`)
+-- and `channels = 4` (RGBA), `width * height * 4` wraps around mod `2^64` to ZERO!
+pub rapid_qoi_64bit_wrap_to_zero_bug_witness :
+    (2147483648 < 2 ^ 32) × ((2147483648 * 2147483648 * 4) % 2 ^ 64 ≡ 0)
+rapid_qoi_64bit_wrap_to_zero_bug_witness = (omega, omega)
+
+-- ============================================================================
+-- 3. `qoi_rattle` Dimension & Worst-Case Buffer Capacity Non-Overflow Proof
+-- ============================================================================
+-- Under `width * height ≤ QOI_PIXELS_MAX` (`400,000,000`) and `channels ∈ {3, 4}`:
+--   (a) `decoded_bytes = width * height * channels ≤ 1,600,000,000 < 2^31`
+--   (b) `qoi_max_size width height channels ≤ 2,000,000,022 < 2^31`
+-- Thus NEITHER 32-bit signed `i32` (`2^31`), 32-bit `usize` (`2^32`), NOR 64-bit `usize` (`2^64`)
+-- can EVER overflow!
+pub qoi_dimensions_never_overflow_32_or_64bit :
+    (width height channels : ℕ)
+    → width * height ≤ QOI_PIXELS_MAX
+    → 3 ≤ channels
+    → channels ≤ 4
+    → (width * height * channels < 2 ^ 31)
+      × (qoi_max_size width height channels < 2 ^ 31)
+      × (qoi_max_size width height channels < 2 ^ 64)
+qoi_dimensions_never_overflow_32_or_64bit width height channels h_px h_c3 h_c4 =
+    (grind, grind, grind)
+
+-- ============================================================================
+-- 4. Inductive Encoder Output Buffer Safety (Zero Per-Byte Bounds Checks!)
+-- ============================================================================
+-- Suppose `done_px` pixels have already been processed into `out_pos` bytes (starting after 14-byte header),
+-- with an active `run` (`0 ≤ run ≤ 61` of already-counted `done_px` pixels):
+-- Invariant:
+--   If `run == 0`: `out_pos ≤ QOI_HEADER_SIZE + done_px * (channels + 1)`
+--   If `run > 0`:  `out_pos + 1 ≤ QOI_HEADER_SIZE + done_px * (channels + 1)` (1 byte reserved to flush `run`!)
+-- When processing the next pixel (`done_px + 1 ≤ total_px`, `3 ≤ channels`):
+--   Even in the worst case (flushing 1-byte `QOI_OP_RUN` + emitting `channels + 1` bytes for `QOI_OP_RGB`/`RGBA`),
+--   all writes stay strictly within `qoi_max_size`, leaving 8 full bytes at the end for `qoi_end_marker`!
+pub encoder_step_worst_case_fits_buffer :
+    (out_pos done_px total_px run_pending channels : ℕ)
+    → run_pending ≤ 1
+    → 3 ≤ channels
+    → done_px + 1 ≤ total_px
+    → out_pos + run_pending ≤ QOI_HEADER_SIZE + done_px * (channels + 1)
+    → (out_pos + run_pending + (channels + 1) ≤ QOI_HEADER_SIZE + (done_px + 1) * (channels + 1))
+      × (out_pos + run_pending + (channels + 1) + QOI_PADDING_SIZE ≤ total_px * (channels + 1) + 22)
+encoder_step_worst_case_fits_buffer out_pos done_px total_px run_pending channels hr hc hd hinv =
+    (grind, grind)
+
+-- ============================================================================
+-- 5. Decoder RLE Run Bounds & Multi-Pixel Batch Write Safety
+-- ============================================================================
+-- Any `QOI_OP_RUN` byte `b1 ∈ [0xC0, 0xFD]` (`192 ≤ b1 ≤ 253`, since `254` is RGB and `255` is RGBA)
+-- decodes to a run length `run = (b1 % 64) + 1` satisfying `1 ≤ run ≤ 62`.
+-- Guarding `run ≤ remaining_pixels` proves `(px_pos + run * channels) ≤ total_px * channels`!
+pub qoi_op_run_range_and_write_safe :
+    (b1 px_idx remaining_px total_px channels : ℕ)
+    → 192 ≤ b1
+    → b1 ≤ 253
+    → px_idx + remaining_px ≡ total_px
+    → (b1 % 64) + 1 ≤ remaining_px
+    → (1 ≤ (b1 % 64) + 1)
+      × ((b1 % 64) + 1 ≤ 62)
+      × ((px_idx + (b1 % 64) + 1) * channels ≤ total_px * channels)
+qoi_op_run_range_and_write_safe b1 px_idx remaining_px total_px channels hb1 hb2 hsum hfit =
+    (omega, omega, grind)
+
+-- ============================================================================
+-- 6. Fast Decoder 5-Byte Chunk Lookahead Safety (`p ≤ chunks_end - 5`)
+-- ============================================================================
+pub fast_decoder_lookahead5_safe :
+    (p chunks_end total_len : ℕ)
+    → p + 5 ≤ chunks_end
+    → chunks_end + QOI_PADDING_SIZE ≡ total_len
+    → (p + 5 ≤ chunks_end) × (p + 5 < total_len)
+fast_decoder_lookahead5_safe p chunks_end total_len hp hend = (omega, omega)

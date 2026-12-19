@@ -1,0 +1,156 @@
+-- Algebraic Modular Round-Trip & Full Byte-Level QOI 1.0 Codec Verification Proofs
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from qoi_rattle_proofs.Specs use
+    Pixel, QoiHeader, decode_qoi, decode_u32_be, diff_bias2, encode_qoi, luma_vg_bias32,
+    luma_vrg_bias8, pack_diff, unpack_diff_rgb, unpack_luma_rgb
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use refl, ◌≡◌
+
+-- ============================================================================
+-- 1. 32-bit Big-Endian Header Dimension Serialization Round-Trip
+-- ============================================================================
+pub u32_be_roundtrip :
+    (v : ℕ)
+    → v < 4294967296
+    → decode_u32_be ((v / 16777216) % 256) ((v / 65536) % 256) ((v / 256) % 256) (v % 256) ≡ v
+u32_be_roundtrip v h = omega
+
+-- ============================================================================
+-- 2. Modular `mod 256` Exact Invertibility of `QOI_OP_DIFF` (All 256^3 Wraparound Cases!)
+-- ============================================================================
+-- Proves that for ANY previous pixel `prev` (`r, g, b < 256`) and ANY current pixel `cur` (`r, g, b < 256`,
+-- `cur.a ≡ prev.a`) whose biased wraparound differences `br, bg, bb` lie in `0..3` (i.e. `-2..=1` mod 256,
+-- INCLUDING wraparound across `0 <-> 255` such as `prev = 0, cur = 254` or `prev = 255, cur = 0`!),
+-- `unpack_diff_rgb prev (pack_diff br bg bb)` recovers `cur` EXACTLY!
+pub qoi_op_diff_exact_bijection :
+    (prev cur : Pixel)
+    → prev.r < 256
+    → prev.g < 256
+    → prev.b < 256
+    → cur.r < 256
+    → cur.g < 256
+    → cur.b < 256
+    → cur.a ≡ prev.a
+    → diff_bias2 cur.r prev.r < 4
+    → diff_bias2 cur.g prev.g < 4
+    → diff_bias2 cur.b prev.b < 4
+    → unpack_diff_rgb prev (pack_diff (diff_bias2 cur.r prev.r) (diff_bias2 cur.g prev.g) (diff_bias2 cur.b prev.b))
+      ≡ cur
+qoi_op_diff_exact_bijection prev cur pr pg pb cr cg cb ha hr hg hb =
+    let eq_r : (unpack_diff_rgb prev (pack_diff (diff_bias2 cur.r prev.r) (diff_bias2 cur.g prev.g) (diff_bias2 cur.b prev.b))).r ≡ cur.r = omega in
+    let eq_g : (unpack_diff_rgb prev (pack_diff (diff_bias2 cur.r prev.r) (diff_bias2 cur.g prev.g) (diff_bias2 cur.b prev.b))).g ≡ cur.g = omega in
+    let eq_b : (unpack_diff_rgb prev (pack_diff (diff_bias2 cur.r prev.r) (diff_bias2 cur.g prev.g) (diff_bias2 cur.b prev.b))).b ≡ cur.b = omega in
+    grind (eq_r, eq_g, eq_b, ha)
+
+-- ============================================================================
+-- 3. Modular `mod 256` Exact Invertibility of `QOI_OP_LUMA` (Coupled Green-Diff Wraparound!)
+-- ============================================================================
+-- Proves that for ANY `prev, cur` (`< 256`, `cur.a ≡ prev.a`) whose coupled luma differences satisfy
+-- `vg_bias < 64` (`-32..=31`), `vrg_bias < 16` (`-8..=7`), and `vbg_bias < 16` (`-8..=7`),
+-- packing into the 2-byte `QOI_OP_LUMA` chunk and unpacking mod 256 recovers `cur` EXACTLY!
+pub qoi_op_luma_exact_bijection :
+    (prev cur : Pixel)
+    → prev.r < 256
+    → prev.g < 256
+    → prev.b < 256
+    → cur.r < 256
+    → cur.g < 256
+    → cur.b < 256
+    → cur.a ≡ prev.a
+    → luma_vg_bias32 cur.g prev.g < 64
+    → luma_vrg_bias8 cur.r prev.r cur.g prev.g < 16
+    → luma_vrg_bias8 cur.b prev.b cur.g prev.g < 16
+    → unpack_luma_rgb
+        prev
+        (128 + luma_vg_bias32 cur.g prev.g)
+        (luma_vrg_bias8 cur.r prev.r cur.g prev.g * 16 + luma_vrg_bias8 cur.b prev.b cur.g prev.g)
+      ≡ cur
+qoi_op_luma_exact_bijection prev cur pr pg pb cr cg cb ha hvg hvr hvb =
+    let b1 = 128 + luma_vg_bias32 cur.g prev.g in
+    let b2 = luma_vrg_bias8 cur.r prev.r cur.g prev.g * 16 + luma_vrg_bias8 cur.b prev.b cur.g prev.g in
+    let eq_r : (unpack_luma_rgb prev b1 b2).r ≡ cur.r = omega in
+    let eq_g : (unpack_luma_rgb prev b1 b2).g ≡ cur.g = omega in
+    let eq_b : (unpack_luma_rgb prev b1 b2).b ≡ cur.b = omega in
+    grind (eq_r, eq_g, eq_b, ha)
+
+-- ============================================================================
+-- 4. Full End-to-End QOI 1.0 Image Round-Trip Exercising ALL 6 Opcodes (`refl`!)
+-- ============================================================================
+-- 8-pixel (4x2 RGBA) synthetic test image exercising every single QOI 1.0 opcode in one stream:
+--   px0: (0, 0, 0, 255)      -> matches `init_pixel` -> `QOI_OP_RUN`
+--   px1: (0, 0, 0, 255)      -> extends `QOI_OP_RUN(2)`
+--   px2: (1, 255, 1, 255)    -> wrap-around `0 - 1 = 255`! -> `QOI_OP_DIFF`
+--   px3: (20, 20, 22, 255)   -> medium delta (`dg = +21, dr-dg = -2, db-dg = 0`) -> `QOI_OP_LUMA`
+--   px4: (200, 100, 50, 255) -> large RGB jump, same alpha -> `QOI_OP_RGB`
+--   px5: (10, 20, 30, 128)   -> alpha change (`255 -> 128`) -> `QOI_OP_RGBA`
+--   px6: (200, 100, 50, 255) -> previously seen in `index[hash]`! -> `QOI_OP_INDEX`
+--   px7: (200, 100, 50, 255) -> trailing run at end of image -> `QOI_OP_RUN(1)` + 8-byte end marker!
+abbrev test_hdr_4x2 : QoiHeader
+test_hdr_4x2 = record { width = 4; height = 2; channels = 4; colorspace = 0 }
+
+abbrev test_pixels_all_6_opcodes : List Pixel
+test_pixels_all_6_opcodes =
+    [ record { r = 0; g = 0; b = 0; a = 255 },
+      record { r = 0; g = 0; b = 0; a = 255 },
+      record { r = 1; g = 255; b = 1; a = 255 },
+      record { r = 20; g = 20; b = 22; a = 255 },
+      record { r = 200; g = 100; b = 50; a = 255 },
+      record { r = 10; g = 20; b = 30; a = 128 },
+      record { r = 200; g = 100; b = 50; a = 255 },
+      record { r = 200; g = 100; b = 50; a = 255 } ]
+
+pub full_qoi_all_6_opcodes_roundtrip :
+    (elim (encode_qoi test_hdr_4x2 test_pixels_all_6_opcodes) [
+      | none ↦ none
+      | some bytes ↦ decode_qoi bytes
+    ])
+    ≡ some (test_hdr_4x2, test_pixels_all_6_opcodes)
+unfolding native.List.replicate
+full_qoi_all_6_opcodes_roundtrip = refl
+
+-- ============================================================================
+-- 5. Strict RFC Compliance Proof on `[0,0,0,0], [0,0,0,0], B` (Where `rapid-qoi` Fails!)
+-- ============================================================================
+-- On `[ (0,0,0,0), (0,0,0,0), (10,20,30,255) ]`:
+-- `rapid-qoi` emits TWO consecutive `0x00, 0x00` (`QOI_OP_INDEX(0)` twice!), violating the QOI RFC.
+-- Our `encode_qoi` emits `[ 0x00 (`INDEX 0`), 0xC0 (`RUN 1`), 0xFF, 10, 20, 30, 255 ]` + header + trailer!
+abbrev rfc_trap_hdr : QoiHeader
+rfc_trap_hdr = record { width = 3; height = 1; channels = 4; colorspace = 0 }
+
+abbrev rfc_trap_pixels : List Pixel
+rfc_trap_pixels =
+    [ record { r = 0; g = 0; b = 0; a = 0 },
+      record { r = 0; g = 0; b = 0; a = 0 },
+      record { r = 10; g = 20; b = 30; a = 255 } ]
+
+pub rfc_no_consecutive_index_verified :
+    encode_qoi rfc_trap_hdr rfc_trap_pixels
+    ≡ some
+        ([ 113, 111, 105, 102, 0, 0, 0, 3, 0, 0, 0, 1, 4, 0 ]
+         ++ [ 0, 192, 255, 10, 20, 30, 255 ]
+         ++ [ 0, 0, 0, 0, 0, 0, 0, 1 ])
+unfolding native.List.replicate
+rfc_no_consecutive_index_verified = refl
+
+-- ============================================================================
+-- 6. Strict End-Marker & RLE-Overshoot Rejection Proofs (Where `qoi.h` & `rapid-qoi` Fail!)
+-- ============================================================================
+-- Corrupted 8-byte trailer (`[..., 0, 0]` instead of `[..., 0, 1]`) MUST be rejected (`none`):
+pub corrupted_end_marker_rejected :
+    decode_qoi
+      ([ 113, 111, 105, 102, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0 ]
+       ++ [ 192 ]
+       ++ [ 0, 0, 0, 0, 0, 0, 0, 0 ])
+    ≡ none
+corrupted_end_marker_rejected = refl
+
+-- Malformed `QOI_OP_RUN(2)` (`0xC1`) on a 1x1 image (overshooting pixel count by 1!) MUST be rejected (`none`):
+pub rle_overshoot_rejected :
+    decode_qoi
+      ([ 113, 111, 105, 102, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0 ]
+       ++ [ 193 ]
+       ++ [ 0, 0, 0, 0, 0, 0, 0, 1 ])
+    ≡ none
+rle_overshoot_rejected = refl

@@ -1,0 +1,35 @@
+-- Rattle Crate Specification Bridge (`specs/Lib.antt`) for `qoi_rattle`
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, refl, true, ℕ, ⊤, ◌%◌,
+    ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.qoi_rattle.types use Channels, Colorspace, QoiDesc
+from native.List use get_or, replicate, set
+
+abbrev pub qoi_max_size : ℕ → ℕ → ℕ → ℕ
+qoi_max_size w h ch = 14 + w * h * (ch + 1) + 8
+
+abbrev pub ch_count : Channels → ℕ
+ch_count Channels.Rgb = 3
+ch_count Channels.Rgba = 4
+
+pub record Pixel : Type 0 where
+  pub r : ℕ
+  pub g : ℕ
+  pub b : ℕ
+  pub a : ℕ
+
+pub record QoiHeader : Type 0 where
+  pub width : ℕ
+  pub height : ℕ
+  pub channels : ℕ
+  pub colorspace : ℕ
+
+abbrev pub to_hdr : QoiDesc → QoiHeader
+to_hdr d = record {
+  width = d.width;
+  height = d.height;
+  channels = ch_count d.channels;
+  colorspace = elim d.colorspace [ Colorspace.Srgb ↦ 0 | Colorspace.Linear ↦ 1 ];
+}

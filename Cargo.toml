@@ -1,0 +1,14 @@
+[package]
+name = "qoi-rattle"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Formally verified QOI 1.0 lossless image encoder & decoder in Anthropic Rattle and AnTT (with standalone verified Rust codegen crate)"
+repository = "https://github.com/zhao0112/qoi-rattle"
+keywords = ["qoi", "image", "compression", "formal-verification", "rattle"]
+categories = ["multimedia::images", "compression", "no-std"]
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"

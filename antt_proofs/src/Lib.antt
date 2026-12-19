@@ -1,0 +1,7 @@
+-- Complete Formal Specification & Verification Suite for QOI 1.0 (`qoi_rattle`)
+-- Covers 100% of the QOI 1.0 format: 14-byte header, 64-slot color hash table,
+-- all 6 opcodes (INDEX, DIFF, LUMA, RUN, RGB, RGBA), and strict 8-byte end marker.
+
+pub mod Specs
+pub mod SafetyProofs
+pub mod CodecProofs
